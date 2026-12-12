@@ -7,9 +7,12 @@
   python tools/update.py --record-head          store the HTTP size/ETag/date of every registered PDF in the registry
 
 Exit codes: 0 something changed and every check passed, 10 nothing new (nothing written),
-1 a check failed or the run broke (the site files, the registry and the sources stay as they were).
-A new release that cannot be taken in by itself (a PDF on another host, a new page, a PDF whose file changed at
-a known address, a release that vanished) is exit 1 too: a missed release must open an issue, never pass quietly.
+11 only registry facts changed (a known PDF linked at a new address with the same bytes, or new HTTP values for
+unchanged bytes; the registry is written, the site is not rebuilt), 1 a check failed or the run broke (the site files,
+the registry and the sources stay as they were).
+A new release that cannot be taken in by itself (a PDF on another host, a new page, a PDF whose bytes changed, a known
+file name linked at a new address with other bytes, a second edition for a year, a release that vanished, a server that
+refuses the checks) is exit 1 too: a missed release must open an issue, never pass quietly.
 
 Everything is built in build/ first. The site files in the repo root, the registry and the new source files
 change only after every check has passed.
@@ -41,10 +44,12 @@ USER_AGENT = 'iskcon-lawbook-updater (+https://lawbook.bhaktiyoga.info)'
 CRAWL_DELAY = 10  # seconds between requests to gbc.iskcon.org, from its robots.txt
 MAX_PDF_BYTES = 60_000_000
 # A new release must yield at least MIN_ENTRIES entries and at least MIN_RATIO of the coded header lines in its text.
-# Measured on the committed 2021-2026 texts: 16 to 47 entries, entries/header lines 1.06 to 4.0 (see the spec).
+# A coded header is every form the 2021-2026 texts use: NNN.NN: / NNN.NN / NNN.N (no colon), NNN:NN: / NNN:NN, bare NNN:
+# Measured entries / header lines (specs/001-avtomatichno-obnovyavane): 2021 47/48, 2022 44/44, 2023 21/21,
+# 2024 16/16, 2025 38/38, 2026 33/34; ratio 0.97 to 1.00. The old counter saw only NNN.NN: and gave 2022 11 headers.
 MIN_ENTRIES = 10
 MIN_RATIO = 0.8
-HEADER_RE = re.compile(r'^\s*\d{3}(\.\d{1,2})?: ', re.M)
+HEADER_RE = re.compile(r'^\s*\d{3}(?:[.:]\d{1,2}:?|:)\s', re.M)
 # The forms in the 2019-2026 data: 221 entries NNN.NN, 40 NNN.N (2019), 8 bare NNN (e.g. 901 budget).
 CODE_RE = re.compile(r'^\d{3}(\.\d{1,2})?$')
 
@@ -87,9 +92,32 @@ def is_pdf(url):
     return urllib.parse.urlparse(url).path.lower().endswith('.pdf')
 
 
+def release_blocks(html):
+    """(start, end) of every element that carries class="gbc-res": from its opening tag to its own closing tag.
+    A block that never closes runs to the end of the page, so nothing hides behind a broken page."""
+    spans = []
+    for m in re.finditer(r'class\s*=\s*["\']gbc-res["\']', html):
+        start = html.rfind('<', 0, m.start())
+        tag = re.match(r'<([a-zA-Z][a-zA-Z0-9]*)', html[start:]) if start >= 0 else None
+        if not tag:
+            spans.append((m.start(), len(html)))
+            continue
+        name, depth, end = tag.group(1).lower(), 0, len(html)
+        for t in re.finditer(r'<(/?)' + name + r'\b[^>]*?(/?)>', html[start:], re.I):
+            if t.group(2):
+                continue
+            depth += -1 if t.group(1) else 1
+            if depth == 0:
+                end = start + t.end()
+                break
+        spans.append((start, end))
+    return spans
+
+
 def index_links(html, base):
-    """Every resolution-related link on the page, absolute, without fragment, in page order, without repeats."""
-    block = html.find('class="gbc-res"')
+    """Every resolution-related link on the page, absolute, without fragment, in page order, without repeats.
+    Inside a gbc-res block every link counts; outside it only a PDF or a release-looking address does."""
+    blocks = release_blocks(html)
     seen, out = set(), []
     for m in re.finditer(r'href\s*=\s*["\']([^"\']+)["\']', html, re.I):
         raw = m.group(1).replace('&#038;', '&').strip()
@@ -97,7 +125,7 @@ def index_links(html, base):
         parts = urllib.parse.urlparse(url)
         if not raw or raw.startswith('#') or (parts.scheme in SKIP_SCHEMES and not is_pdf(url)):
             continue
-        if (0 <= block < m.start() or RELEASE_PATH.search(parts.path)) and url not in seen:
+        if (any(a <= m.start() < b for a, b in blocks) or RELEASE_PATH.search(parts.path)) and url not in seen:
             seen.add(url)
             out.append(url)
     return out
@@ -113,29 +141,38 @@ def load_snapshot():
     return set(json.loads(INDEX_LINKS.read_text(encoding='utf-8'))['links'])
 
 
+def known_urls(rows):
+    """Every address a registered release was ever seen at: its url and the addresses in also_at."""
+    return {u for r in rows for u in [r['url'], *r.get('also_at', [])]}
+
+
+def known_pdfs(rows):
+    """File name (lower case) -> the registered PDF row that has it, by its address or its stored file."""
+    out = {}
+    for r in rows:
+        if r.get('pdf_file'):
+            for name in (pdf_name(r['url']), Path(r['pdf_file']).name.lower()):
+                out.setdefault(name, r)
+    return out
+
+
 def classify_links(links, rows, snapshot):
-    """Splits the links nobody has seen before: (PDFs to take in, PDFs on another host or scheme, other pages).
-    A PDF is known only through the registry (the snapshot holds pages), so a PDF can never be waved through by it."""
-    known_urls = {r['url'] for r in rows}
-    names = known_names(rows)
-    new_pdfs, refused, new_pages = [], [], []
+    """Splits the links nobody has seen before: (PDFs to take in, PDFs on another host or scheme, other pages,
+    registered file names linked at a new address). A PDF is known only through the registry (the snapshot holds
+    pages), so a PDF can never be waved through by it."""
+    urls, names = known_urls(rows), known_pdfs(rows)
+    new_pdfs, refused, new_pages, moved = [], [], [], []
     for url in links:
         if is_pdf(url):
-            if url in known_urls or pdf_name(url) in names:
+            if url in urls:
                 continue
-            (new_pdfs if allowed(url) else refused).append(url)
-        elif url not in known_urls and url not in snapshot:
+            if not allowed(url):
+                refused.append(url)
+            else:
+                (moved if pdf_name(url) in names else new_pdfs).append(url)
+        elif url not in urls and url not in snapshot:
             new_pages.append(url)
-    return new_pdfs, refused, new_pages
-
-
-def known_names(rows):
-    names = set()
-    for r in rows:
-        names.add(pdf_name(r['url']))
-        if r.get('pdf_file'):
-            names.add(Path(r['pdf_file']).name.lower())
-    return names
+    return new_pdfs, refused, new_pages, moved
 
 
 def release_year(name, url):
@@ -225,39 +262,94 @@ def head_changes(stored, seen):
             if stored.get(k) is not None and seen.get(k) is not None and stored[k] != seen[k]]
 
 
+def same_bytes_or_changed(r, last_request, seen_head):
+    """The HTTP values of a registered PDF differ from the stored ones. A new ETag or date can come from a server move,
+    so the file itself decides: download it and compare sha256. Returns '' when the bytes are the same (the row then
+    keeps the new values), or what changed. None when the file could not be fetched, so nothing was compared."""
+    try:
+        data, got = fetch(r['url'], last_request)
+    except (urllib.error.URLError, OSError) as err:
+        log(f'  warning: GET {r["id"]}: {err}, not compared')
+        return None
+    sha = hashlib.sha256(data).hexdigest()
+    if sha == r.get('sha256'):
+        r['head'] = got
+        return ''
+    return f'sha256 {str(r.get("sha256"))[:12]} -> {sha[:12]}, {len(data):,} bytes'
+
+
 def check_published_files(rows, last_request, record=False):
-    """A HEAD for every registered PDF. A changed size, ETag or date, or a 404/410, fails the run: a corrected or
-    withdrawn release needs a human (ids are sequential and hand fixes depend on them). Network trouble only warns.
+    """A HEAD for every registered PDF. When its size, ETag or date differ from the stored ones the file is downloaded
+    and compared by sha256: the same bytes only refresh the stored values, other bytes fail the run (a corrected
+    release needs a human; ids are sequential and hand fixes depend on them). A 404/410 for an included release fails,
+    for an excluded one it is a warning. If more than half of the HEADs give no comparison at all (network, 403, 405,
+    429, 5xx) the run fails too: a server that refuses the checks must not switch them off quietly.
     With record=True the values are stored in the rows instead."""
-    changed, gone = [], []
-    for r in rows:
-        if not r.get('pdf_file'):
-            continue
+    changed, gone, silent = [], [], []
+    todo = [r for r in rows if r.get('pdf_file')]
+    for r in todo:
+        included = r['status'] == 'included'
         try:
             _, seen = fetch(r['url'], last_request, method='HEAD')
         except urllib.error.HTTPError as err:
             if err.code in (404, 410):
-                gone.append(f'{r["id"]} ({r["url"]}): HTTP {err.code}')
+                if included:
+                    gone.append(f'{r["id"]} ({r["url"]}): HTTP {err.code}')
+                else:
+                    log(f'  warning: excluded release {r["id"]} is gone from {r["url"]}: HTTP {err.code}')
             else:
                 log(f'  warning: HEAD {r["id"]}: HTTP {err.code}, not compared')
+                silent.append(r['id'])
             continue
         except (urllib.error.URLError, OSError) as err:
             log(f'  warning: HEAD {r["id"]}: {err}, not compared')
+            silent.append(r['id'])
             continue
         if record:
             r['head'] = seen
         elif r.get('head'):
             diff = head_changes(r['head'], seen)
-            if diff:
-                changed.append(f'{r["id"]} ({r["url"]}): ' + ', '.join(diff))
+            if diff and included:
+                what = same_bytes_or_changed(r, last_request, seen)
+                if what is None:
+                    silent.append(r['id'])
+                elif what:
+                    changed.append(f'{r["id"]} ({r["url"]}): {what} ({", ".join(diff)})')
+                else:
+                    log(f'  {r["id"]}: HTTP values changed ({", ".join(diff)}), same bytes (sha256 equal); new values stored')
+            elif diff:
+                log(f'  excluded release {r["id"]}: HTTP values changed, not compared')
         else:
             log(f'  warning: {r["id"]} has no stored HEAD values (python tools/update.py --record-head)')
-    log(f'published files: {sum(1 for r in rows if r.get("pdf_file"))} HEAD requests, {len(changed)} changed, {len(gone)} gone')
+    log(f'published files: {len(todo)} HEAD requests, {len(changed)} changed, {len(gone)} gone, {len(silent)} without comparison')
+    problems = []
+    if not record and silent and 2 * len(silent) > len(todo):
+        problems.append(f'GBC server refuses checks: {len(silent)} of {len(todo)} HEAD requests gave no comparison ({", ".join(silent)}); '
+                        'the corrected-release check is blind until this is understood')
     if gone:
-        raise Failure('a registered release vanished from its address: ' + '; '.join(gone))
+        problems.append('a registered release vanished from its address: ' + '; '.join(gone))
     if changed:
-        raise Failure('a registered PDF changed at the same address (a corrected release?): ' + '; '.join(changed)
-                      + '. Check the new file by hand; after re-registering it run: python tools/update.py --record-head')
+        problems.append('a registered PDF changed at the same address (a corrected release?): ' + '; '.join(changed)
+                        + '. Check the new file by hand; after re-registering it run: python tools/update.py --record-head')
+    if problems:
+        raise Failure(' | '.join(problems))
+
+
+def settle_moved(moved, rows, get_pdf):
+    """A registered file name now linked at a new address. Same bytes: the new address becomes the row's url (the old
+    one stays in also_at so it is not 'moved' again). Other bytes: the run fails naming both addresses."""
+    names = known_pdfs(rows)
+    for url in moved:
+        r = names[pdf_name(url)]
+        log(f'known file name at a new address: {r["id"]} {r["url"]} -> {url}')
+        data, head = get_pdf(url)
+        sha = hashlib.sha256(data).hexdigest()
+        if sha != r['sha256']:
+            raise Failure(f'{r["id"]} was registered from {r["url"]} and its file name is now linked at {url} '
+                          f'with other content (sha256 {r["sha256"][:12]} -> {sha[:12]}); a corrected release needs a human')
+        r['also_at'] = [*r.get('also_at', []), r['url']]
+        r['url'], r['head'] = url, head
+        log(f'  same bytes: the new address is recorded on {r["id"]}')
 
 
 # ---------- taking in a new release ----------
@@ -275,11 +367,14 @@ def take_in(url, rows, data, created, head):
     pdf_path = REPO / f'sources/pdf/{name}'
     twin = next((r for r in rows if r.get('sha256') == sha), None)
     row = {'url': url, 'sha256': sha, 'pdf_file': f'sources/pdf/{name}', 'head': head, 'year': year}
+
+    def as_copy(of, kind, why):
+        row.update(id=free_id(f'{year}-{kind}-copy-of-{of["id"]}', taken)[0], kind=kind, status='excluded', text_file=None,
+                   reason=f'{why} {of["id"]}; registered so it is not downloaded again')
+        log(f'  {name}: {why} {of["id"]}, registered as excluded')
+
     if twin:
-        kind = detect_kind(name, '')
-        row.update(id=free_id(f'{year}-{kind}-copy-of-{twin["id"]}', taken)[0], kind=kind, status='excluded', text_file=None,
-                   reason=f'byte-identical to {twin["id"]} (same sha256); registered so it is not downloaded again')
-        log(f'  {name}: same bytes as {twin["id"]}, registered as excluded')
+        as_copy(twin, detect_kind(name, ''), 'byte-identical (same sha256) to')
     else:
         if shutil.which('pdftotext') is None:
             raise Failure('pdftotext not found (install poppler-utils)')
@@ -293,18 +388,28 @@ def take_in(url, rows, data, created, head):
         text = done.stdout.decode('utf-8')
         if str(year) not in text:
             raise Failure(f'release {name}: the year {year}, taken from the file name, does not appear in the text')
-        if not re.search(r'^\s*\d{3}\.\d{2}\b', text, re.M):
-            raise Failure(f'release {name}: no coded resolution (NNN.NN) found in the text; is the PDF a scan or a new layout?')
+        if not HEADER_RE.search(text):
+            raise Failure(f'release {name}: no coded resolution header (NNN.NN, NNN:NN, NNN) found in the text; is the PDF a scan or a new layout?')
         kind = detect_kind(name, text)
-        rid, suffix = free_id(f'{year}-{kind}', taken)
-        row.update(id=rid, kind=kind, status='included',
-                   text_file=f'sources/resolutions/resolutions-{year}' + ('-midterm' if kind == 'midterm' else '') + suffix + '.pdftext')
-        text_path = REPO / row['text_file']
-        if text_path.exists():
-            raise Failure(f'release {name}: {text_path.name} already exists but is not in the registry')
-        text_path.write_bytes(done.stdout)
-        created.append(text_path)
-        log(f'  {name}: {len(text):,} characters of text, registered as {row["id"]}')
+        same_text = next((r for r in rows if r['status'] == 'included' and r.get('text_file') and (REPO / r['text_file']).exists()
+                          and (REPO / r['text_file']).read_bytes() == done.stdout), None)
+        earlier = next((r for r in rows if r['status'] == 'included' and (r['year'], r['kind']) == (year, kind)), None)
+        if same_text:
+            as_copy(same_text, kind, 'the same extracted text as')
+        elif earlier:
+            raise Failure(f'second edition for {year} {kind}: {name} ({url}) while {earlier["id"]} ({earlier["url"]}) is already included; '
+                          'a human must decide which supersedes')
+        else:
+            row.update(id=f'{year}-{kind}', kind=kind, status='included',
+                       text_file=f'sources/resolutions/resolutions-{year}' + ('-midterm' if kind == 'midterm' else '') + '.pdftext')
+            if row['id'] in taken:
+                raise Failure(f'release {name}: id {row["id"]} is already in the registry')
+            text_path = REPO / row['text_file']
+            if text_path.exists():
+                raise Failure(f'release {name}: {text_path.name} already exists but is not in the registry')
+            text_path.write_bytes(done.stdout)
+            created.append(text_path)
+            log(f'  {name}: {len(text):,} characters of text, registered as {row["id"]}')
     if not pdf_path.exists():
         pdf_path.write_bytes(data)
         created.append(pdf_path)
@@ -324,8 +429,9 @@ def discover(args, rows, created, last_request):
     links = index_links(read_index(args, last_request), INDEX_URL)
     if not any(is_pdf(u) for u in links):
         raise Failure('index page: no PDF links found; the page layout may have changed')
-    new_pdfs, refused, new_pages = classify_links(links, rows, load_snapshot())
-    log(f'index page: {len(links)} release links, {len(new_pdfs)} new PDF, {len(refused)} refused PDF, {len(new_pages)} new pages')
+    new_pdfs, refused, new_pages, moved = classify_links(links, rows, load_snapshot())
+    log(f'index page: {len(links)} release links, {len(new_pdfs)} new PDF, {len(moved)} known PDF at a new address, '
+        f'{len(refused)} refused PDF, {len(new_pages)} new pages')
     if refused or new_pages:
         parts = []
         if refused:
@@ -336,16 +442,19 @@ def discover(args, rows, created, last_request):
             parts.append(f'new PDF links also seen: {new_pdfs[:10]}')
         raise Failure('index page: a new release appeared that the updater cannot take in by itself. ' + '; '.join(parts)
                       + '. Register it by hand, or accept the link with: python tools/update.py --record-index-links')
+    def get_pdf(url):
+        if args.pdf_dir:
+            data = (Path(args.pdf_dir) / Path(urllib.parse.urlparse(url).path).name).read_bytes()
+            return data, {'content_length': len(data), 'etag': None, 'last_modified': None}
+        return fetch(url, last_request)
+
+    settle_moved(moved, rows, get_pdf)
     if not args.skip_head:
         check_published_files(rows, last_request)
     added = []
     for url in new_pdfs:
         log(f'new release: {url}')
-        if args.pdf_dir:
-            data = (Path(args.pdf_dir) / Path(urllib.parse.urlparse(url).path).name).read_bytes()
-            head = {'content_length': len(data), 'etag': None, 'last_modified': None}
-        else:
-            data, head = fetch(url, last_request)
+        data, head = get_pdf(url)
         added.append(take_in(url, rows, data, created, head))
     return added
 
@@ -446,13 +555,23 @@ def run_checks(arts, new_rows, skip_pdf):
 
     for rid, n, headers in entry_counts(arts, new_rows):
         weak = weakly_parsed(n, headers)
-        report(f'new release {rid} is parsed well enough', not weak, f'{n} entries, {headers} header lines (NNN.NN: ...)' + (f'; {weak}' if weak else ''))
+        report(f'new release {rid} is parsed well enough', not weak,
+               f'{n} entries, {headers} coded header lines, ratio {n / headers if headers else 0:.2f}' + (f'; {weak}' if weak else ''))
 
     new_files = {Path(r['text_file']).stem + '.md' for r in included}
     fresh = [a for a in arts if a['source_file'] in new_files]
     bad = [a['id'] for a in fresh if not (CODE_RE.match(a.get('subcode') or '') and a.get('section_num') and a.get('section_title'))]
     report('every new entry has a code (NNN, NNN.N or NNN.NN) and a section', not bad,
            f'{len(fresh)} entries checked' + (f', without code or section: {bad[:10]}' if bad else ''))
+
+    others = {}
+    for a in arts:
+        if a.get('subcode'):
+            others.setdefault((a['year'], a['subcode']), set()).add(a['source_file'])
+    shared = sorted({f'{y} {c} in {", ".join(sorted(fs))}' for (y, c), fs in others.items()
+                     if len(fs) > 1 and fs & new_files})
+    report('no new entry shares its (year, code) with another release', not shared,
+           f'shared: {shared[:5]}; two releases of one year with the same code: a human decides' if shared else '')
 
     bodies = {}
     for a in arts:
@@ -508,6 +627,10 @@ def main():
         if not args.rebuild_only:
             added = discover(args, rows, created, last_request)
             if not added:
+                if rows != json.loads(registry_before.decode('utf-8')):
+                    save_registry(rows)
+                    log('registry facts updated (addresses or HTTP values of known PDFs, same bytes); the site is unchanged')
+                    return 11
                 log('nothing new')
                 return 10
             save_registry(rows)
