@@ -37,7 +37,12 @@
     "sha256": "9243cb7d6b23a32599d3bb1c40266715580ac194555325a054109d478856be2d",
     "pdf_file": "sources/pdf/2021GBCRES.pdf",
     "text_file": "sources/resolutions/resolutions-2021.pdftext",
-    "status": "included"
+    "status": "included",
+    "head": {
+      "content_length": 543217,
+      "etag": "\"63035e87-849f1\"",
+      "last_modified": "Mon, 22 Aug 2022 10:46:31 GMT"
+    }
   },
   {
     "id": "2022-agm",
@@ -47,7 +52,12 @@
     "sha256": "ece1ce4ceb580363519d81ceb027518b69222cada043a5dc834f9e0448b4cff8",
     "pdf_file": "sources/pdf/GBCResolutions2022.pdf",
     "text_file": "sources/resolutions/resolutions-2022.pdftext",
-    "status": "included"
+    "status": "included",
+    "head": {
+      "content_length": 516791,
+      "etag": "\"642352cb-7e2b7\"",
+      "last_modified": "Tue, 28 Mar 2023 20:49:15 GMT"
+    }
   },
   {
     "id": "2023-midterm",
@@ -58,7 +68,12 @@
     "pdf_file": "sources/pdf/GBCRES-23-1.pdf",
     "text_file": "sources/resolutions/resolutions-2023-midterm.pdftext",
     "status": "excluded",
-    "reason": "all 3 entries (Amendment to Deputies Duties, Informed Decision-making by GBC Members is a Solemn Duty, Formation and Recognition of the North American Governing Body) are earlier partial-PDF (GBCRES-23-1.pdf) duplicates of resolutions that appear fully coded in resolutions-2023.md (501.01, ~204.xx, 604.01 respectively) from the full-year PDF (2023-GBCRES.pdf); confirmed by direct text comparison, not merely same title."
+    "reason": "all 3 entries (Amendment to Deputies Duties, Informed Decision-making by GBC Members is a Solemn Duty, Formation and Recognition of the North American Governing Body) are earlier partial-PDF (GBCRES-23-1.pdf) duplicates of resolutions that appear fully coded in resolutions-2023.md (501.01, ~204.xx, 604.01 respectively) from the full-year PDF (2023-GBCRES.pdf); confirmed by direct text comparison, not merely same title.",
+    "head": {
+      "content_length": 144540,
+      "etag": "\"6494df40-2349c\"",
+      "last_modified": "Thu, 22 Jun 2023 23:54:40 GMT"
+    }
   },
   {
     "id": "2023-agm",
@@ -68,7 +83,12 @@
     "sha256": "9b9c9629fe09ce6cbd1dc30eeb60b08735c0e08c2af920c04bb0e1a683b03323",
     "pdf_file": "sources/pdf/2023-GBCRES.pdf",
     "text_file": "sources/resolutions/resolutions-2023.pdftext",
-    "status": "included"
+    "status": "included",
+    "head": {
+      "content_length": 283183,
+      "etag": "\"65d0718a-4522f\"",
+      "last_modified": "Sat, 17 Feb 2024 08:42:50 GMT"
+    }
   },
   {
     "id": "2024-agm",
@@ -78,7 +98,12 @@
     "sha256": "00bc51bbc80633a0408f449cafc68c7e4bba77f3b634a83735ff3d785d487887",
     "pdf_file": "sources/pdf/GBCRES24-1.pdf",
     "text_file": "sources/resolutions/resolutions-2024.pdftext",
-    "status": "included"
+    "status": "included",
+    "head": {
+      "content_length": 268623,
+      "etag": "\"689c4c3c-4194f\"",
+      "last_modified": "Wed, 13 Aug 2025 08:26:36 GMT"
+    }
   },
   {
     "id": "2025-agm",
@@ -88,7 +113,12 @@
     "sha256": "57490c8c74c404f214230e43b03b7a3257b45f4c249c2f45e84fed50f1b75624",
     "pdf_file": "sources/pdf/GBCRES2025.pdf",
     "text_file": "sources/resolutions/resolutions-2025.pdftext",
-    "status": "included"
+    "status": "included",
+    "head": {
+      "content_length": 448158,
+      "etag": "\"6858a0d9-6d69e\"",
+      "last_modified": "Mon, 23 Jun 2025 00:33:29 GMT"
+    }
   },
   {
     "id": "2026-agm",
@@ -98,6 +128,11 @@
     "sha256": "3b7ebb79089bf67788f2940feecef4500339e7fb1f26f4c5b987f66ca95fb41e",
     "pdf_file": "sources/pdf/GBC-Res-26.pdf",
     "text_file": "sources/resolutions/resolutions-2026.pdftext",
-    "status": "included"
+    "status": "included",
+    "head": {
+      "content_length": 372108,
+      "etag": "\"6a102345-5ad8c\"",
+      "last_modified": "Fri, 22 May 2026 09:35:01 GMT"
+    }
   }
 ]
