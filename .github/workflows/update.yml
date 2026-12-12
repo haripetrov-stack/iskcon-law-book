@@ -1,0 +1,96 @@
+# Weekly check for new GBC resolutions. Rebuilds the draft, checks it, commits it and
+# deploys it to Cloudflare Pages (lawbook.bhaktiyoga.info). GitHub Pages serves the same commit.
+# specs/001-avtomatichno-obnovyavane/
+name: update
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Deploy the current site to Cloudflare even when nothing is new'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  pages: write
+
+concurrency:
+  group: lawbook-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q poppler-utils libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu
+
+      - name: Python packages
+        run: pip install -r requirements.txt
+
+      - name: Pull request check (rebuild from the committed sources, no network, no publishing)
+        if: github.event_name == 'pull_request'
+        run: |
+          python -m unittest tools/test_update.py
+          python tools/update.py --rebuild-only
+
+      - name: Look for new resolutions and rebuild
+        if: github.event_name != 'pull_request'
+        id: update
+        run: |
+          set +e
+          python tools/update.py 2>&1 | tee update.log
+          code=${PIPESTATUS[0]}
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" != 0 ] && [ "$code" != 10 ]; then exit 1; fi
+
+      - name: Commit the new edition
+        if: steps.update.outputs.code == '0'
+        run: |
+          git config user.name 'iskcon-lawbook-updater'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- sources index.html book.html iskcon-law-draft.pdf
+          if git diff --cached --quiet; then echo 'nothing staged'; exit 0; fi
+          git commit -q -m "chore(update): нови резолюции на GBC, сглобено от GitHub Actions" -m "Спец: specs/001-avtomatichno-obnovyavane/"
+          git push
+          # A push made with GITHUB_TOKEN may not start a Pages build by itself.
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" >/dev/null || echo 'Pages build request failed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.update.outputs.code == '0' || inputs.deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          mkdir _site
+          cp index.html book.html iskcon-law-draft.pdf iskcon-law-draft-2018-2026.pdf _site/
+          npx --yes wrangler@4 pages deploy _site --project-name iskcon-lawbook --branch main --commit-dirty=true
+
+      - name: Open an issue when a check fails
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          body=$(printf 'Автоматичното обновяване на сборника спря и нищо не е публикувано.\n\nПускане: %s\n\nПоследните редове:\n\n```\n%s\n```\n' "$run_url" "$(tail -n 40 update.log 2>/dev/null)")
+          open=$(gh issue list --state open --label update-failed --json number --jq '.[0].number')
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$body"; else
+            gh label create update-failed --color B60205 --force >/dev/null
+            gh issue create --title 'Обновяването на сборника спря' --label update-failed --body "$body"; fi
