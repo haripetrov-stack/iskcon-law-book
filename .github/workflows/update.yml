@@ -125,8 +125,11 @@ jobs:
           Спец: specs/001-avtomatichno-obnovyavane/
           MSG
           git push
-          # A push made with GITHUB_TOKEN may not start a Pages build by itself; a failure here fails the run.
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" >/dev/null
+          # A push made with GITHUB_TOKEN may not start a Pages build by itself; a failure here fails the run,
+          # except 409, which means a build for this push is already running.
+          if ! out=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" 2>&1); then
+            echo "$out"; echo "$out" | grep -q 'HTTP 409' || exit 1
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
 
