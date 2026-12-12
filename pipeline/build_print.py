@@ -56,6 +56,14 @@ from paths import BUILD as WORK_DIR, BUILD as OUT_DIR
 import html as _html
 
 
+def refuse_fetch(url, *args, **kwargs):
+    """The PDF is built from text that came off the web: it may not make WeasyPrint read a file or call a server."""
+    if url.startswith('data:'):
+        from weasyprint.urls import default_url_fetcher
+        return default_url_fetcher(url, *args, **kwargs)
+    raise ValueError(f'fetching {url[:80]!r} is not allowed while building the PDF')
+
+
 def esc(s):
     return _html.escape(s or '', quote=True)
 
@@ -198,7 +206,8 @@ def render_addition_print(a, aid_html):
     if tag:
         p.append(f'  <p class="art-cite" style="margin-top:0">[{esc(tag)}]</p>\n')
     p.append(f'  <div class="art-body">{para_html_escaped(body)}</div>\n')
-    p.append(f'  <p class="art-cite">{citation_str(a, meeting, sep=" &middot; ")}</p>\n')
+    cite = ' &middot; '.join(esc(bit) for bit in citation_str(a, meeting, sep='\x00').split('\x00'))
+    p.append(f'  <p class="art-cite">{cite}</p>\n')
     p.append('</div>\n')
     return ''.join(p)
 
@@ -392,7 +401,7 @@ def main():
     import weasyprint
     pdf_path = os.path.join(OUT_DIR, 'iskcon-law-draft.pdf')
     t0 = datetime.datetime.now()
-    doc = weasyprint.HTML(html_path, base_url=str(WORK_DIR)).render()
+    doc = weasyprint.HTML(string=html_out, url_fetcher=refuse_fetch).render()
     doc.write_pdf(pdf_path)
     dt = (datetime.datetime.now() - t0).total_seconds()
     size = os.path.getsize(pdf_path)
