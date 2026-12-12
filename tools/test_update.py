@@ -319,6 +319,23 @@ class PublishedFiles(unittest.TestCase):
         self._run(effect, self.rows(4))
 
 
+class SharedCodes(unittest.TestCase):
+    arts = [{'year': 2023, 'subcode': '204.01', 'source_file': 'resolutions-2023.md'},
+            {'year': 2023, 'subcode': '204.01', 'source_file': 'resolutions-2023-midterm.md'},
+            {'year': 2023, 'subcode': '406.01', 'source_file': 'resolutions-2023.md'},
+            {'year': 2023, 'subcode': '406.01', 'source_file': 'resolutions-2023.md'},  # twice in one file is normal (2022 has it)
+            {'year': 2019, 'subcode': '701.2', 'source_file': 'resolutions-2019.md'},
+            {'year': 2019, 'subcode': '701.2', 'source_file': 'resolutions-2019-midterm.md'}]
+
+    def test_a_new_file_sharing_a_year_and_code_with_another_file_is_reported(self):
+        self.assertEqual(update.shared_codes(self.arts, {'resolutions-2023-midterm.md'}),
+                         ['2023 204.01 in resolutions-2023-midterm.md, resolutions-2023.md'])
+
+    def test_old_pairs_and_repeats_inside_one_file_are_not_reported(self):  # the 2019 701.2 pair is committed, not new
+        self.assertEqual(update.shared_codes(self.arts, {'resolutions-2026.md'}), [])
+        self.assertEqual(update.shared_codes(self.arts[2:4], {'resolutions-2023.md'}), [])
+
+
 class MovedFiles(unittest.TestCase):
     old, new = GBC + '/wp-content/uploads/2026/05/GBC-Res-26.pdf', GBC + '/wp-content/uploads/2026/09/GBC-Res-26.pdf'
     body = b'%PDF-1 same file'

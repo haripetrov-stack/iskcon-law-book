@@ -197,6 +197,7 @@ jobs:
           UPDATE_OUTCOME: ${{ steps.update.outcome }}
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
           COMMIT_OUTCOME: ${{ steps.commit.outcome }}
+          CHANGED: ${{ steps.update.outputs.changed }}
           PAGES_OUTCOME: ${{ steps.pages.outcome }}
           KEEPALIVE_OUTCOME: ${{ steps.keepalive.outcome }}
         run: |
@@ -207,6 +208,8 @@ jobs:
             step='Look for new resolutions and rebuild'; live='Нищо ново не е публикувано: проверката или сглобяването паднаха, сайтът е какъвто беше.'
           elif [ "$DEPLOY_OUTCOME" = failure ]; then
             step='Deploy to Cloudflare Pages'; live='Каквото е било сглобено, НЕ е качено в Cloudflare и НЕ е записано в repo-то; GitHub Pages и Cloudflare са както преди. Следващото пускане ще опита наново.'
+          elif [ "$COMMIT_OUTCOME" = failure ] && [ "$CHANGED" != yes ]; then
+            step='Commit the registry facts'; live='Сайтът е непроменен и нищо ново не е качено. Записът на данните за познат PDF (нов адрес или HTTP стойности със същите байтове) не стигна до repo-то; следващото пускане ще го запише наново.'
           elif [ "$COMMIT_OUTCOME" = failure ]; then
             step='Commit the new edition'; live='Cloudflare Pages ВЕЧЕ показва новото издание, но commit-ът или push-ът в repo-то паднаха; GitHub Pages е на старото. Следващото пускане ще го сглоби и качи наново.'
           elif [ "$PAGES_OUTCOME" = failure ]; then

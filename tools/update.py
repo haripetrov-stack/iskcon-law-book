@@ -527,6 +527,15 @@ def entry_counts(arts, new_rows):
     return out
 
 
+def shared_codes(arts, new_files):
+    """The (year, code) pairs that a new release's entries share with an entry of another release file."""
+    files = {}
+    for a in arts:
+        if a.get('subcode'):
+            files.setdefault((a['year'], a['subcode']), set()).add(a['source_file'])
+    return sorted(f'{y} {c} in {", ".join(sorted(fs))}' for (y, c), fs in files.items() if len(fs) > 1 and fs & new_files)
+
+
 def run_checks(arts, new_rows, skip_pdf):
     """Every check prints PASS or FAIL with its name. Returns the failed names."""
     failed = []
@@ -564,12 +573,7 @@ def run_checks(arts, new_rows, skip_pdf):
     report('every new entry has a code (NNN, NNN.N or NNN.NN) and a section', not bad,
            f'{len(fresh)} entries checked' + (f', without code or section: {bad[:10]}' if bad else ''))
 
-    others = {}
-    for a in arts:
-        if a.get('subcode'):
-            others.setdefault((a['year'], a['subcode']), set()).add(a['source_file'])
-    shared = sorted({f'{y} {c} in {", ".join(sorted(fs))}' for (y, c), fs in others.items()
-                     if len(fs) > 1 and fs & new_files})
+    shared = shared_codes(arts, new_files)
     report('no new entry shares its (year, code) with another release', not shared,
            f'shared: {shared[:5]}; two releases of one year with the same code: a human decides' if shared else '')
 
