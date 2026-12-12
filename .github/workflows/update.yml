@@ -13,6 +13,10 @@ on:
         description: 'Deploy the current site to Cloudflare even when nothing is new'
         type: boolean
         default: false
+      keepalive_days:
+        description: 'Keepalive commit when the last commit is at least this many days old (0 proves the commit and push path)'
+        type: string
+        default: '45'
 
 jobs:
   check:
@@ -91,8 +95,10 @@ jobs:
           code=${PIPESTATUS[0]}
           echo "code=$code" >> "$GITHUB_OUTPUT"
           # A string flag: GitHub expressions compare '' == '0' as numbers and call it true.
+          # 0 = a new edition is built, 10 = nothing new, 11 = only registry facts changed (a moved address, new HTTP values)
           if [ "$code" = 0 ]; then echo "changed=yes" >> "$GITHUB_OUTPUT"; fi
-          if [ "$code" != 0 ] && [ "$code" != 10 ]; then exit 1; fi
+          if [ "$code" = 11 ]; then echo "facts=yes" >> "$GITHUB_OUTPUT"; fi
+          if [ "$code" != 0 ] && [ "$code" != 10 ] && [ "$code" != 11 ]; then exit 1; fi
 
       # Deploy first: if it fails nothing is committed, the next run finds the same new release and tries again.
       - name: Deploy to Cloudflare Pages
@@ -107,13 +113,14 @@ jobs:
 
       - name: Commit the new edition
         id: commit
-        if: steps.update.outputs.changed == 'yes'
+        if: steps.update.outputs.changed == 'yes' || steps.update.outputs.facts == 'yes'
         run: |
           git config user.name 'iskcon-lawbook-updater'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- sources index.html book.html iskcon-law-draft.pdf
           if git diff --cached --quiet; then echo 'nothing staged'; exit 0; fi
-          git commit -q -F - <<'MSG'
+          if [ "${{ steps.update.outputs.changed }}" = yes ]; then
+            git commit -q -F - <<'MSG'
           chore(update): нови резолюции на GBC, сглобено от GitHub Actions
 
           Защо: на страницата на GBC се е появило ново издание на резолюциите.
@@ -124,9 +131,27 @@ jobs:
 
           Спец: specs/001-avtomatichno-obnovyavane/
           MSG
+          else
+            git commit -q -F - <<'MSG'
+          chore(update): записани нови адреси или HTTP стойности на познати PDF
+
+          Защо: познат файл на GBC е на нов адрес със същите байтове или сървърът е сменил ETag или дата без да смени файла.
+          Обхват: само sources/releases.json; сайтът не се сглобява и не се качва.
+          Компромиси: няма, при други байтове проверката пада и отваря issue.
+          Обхват на щетата: само регистърът; връщането е revert на този commit.
+          Проверка: tools/update.py е сравнил sha256 на изтегления файл с регистъра.
+
+          Спец: specs/001-avtomatichno-obnovyavane/
+          MSG
+          fi
           git push
-          # A push made with GITHUB_TOKEN may not start a Pages build by itself; a failure here fails the run,
-          # except 409, which means a build for this push is already running.
+
+      # Its own step: the commit is already pushed and Cloudflare is already live when this one fails.
+      - name: GitHub Pages build request
+        id: pages
+        if: steps.commit.outcome == 'success' && steps.update.outputs.changed == 'yes' || inputs.deploy == true
+        run: |
+          # A push made with GITHUB_TOKEN may not start a Pages build by itself. 409 means a build for this push is already running.
           if ! out=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" 2>&1); then
             echo "$out"; echo "$out" | grep -q 'HTTP 409' || exit 1
           fi
@@ -137,11 +162,18 @@ jobs:
       # GBC publishes about once a year. The enable endpoint is not documented to reset that timer, so make real
       # activity: a dated commit when the last commit is older than 45 days.
       - name: Keepalive commit
-        if: always() && steps.update.outputs.changed != 'yes'   # never on top of a half-published new edition
+        id: keepalive
+        if: always() && steps.update.outcome != 'skipped' && steps.update.outputs.changed != 'yes'   # never on top of a half-published new edition
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Empty on a schedule: 45. A manual run with 0 proves the commit and push path (the value is a string so 0 is not falsy).
+          KEEPALIVE_DAYS: ${{ format('{0}', inputs.keepalive_days) }}
         run: |
+          days="${KEEPALIVE_DAYS:-45}"
+          case "$days" in ''|*[!0-9]*) echo "keepalive_days must be a whole number, got '$days'"; exit 1;; esac
           age=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
-          if [ "$age" -lt 45 ]; then echo "last commit is $age days old, nothing to do"; exit 0; fi
-          python -c "import json,datetime; p='sources/build-state.json'; d=json.load(open(p,encoding='utf-8')); d['keepalive']=datetime.date.today().isoformat(); open(p,'w',encoding='utf-8',newline='\n').write(json.dumps(d,indent=2)+'\n')"
+          if [ "$age" -lt "$days" ]; then echo "last commit is $age days old, limit $days, nothing to do"; exit 0; fi
+          python -c "import json,datetime; p='sources/build-state.json'; d=json.load(open(p,encoding='utf-8')); d['keepalive']=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC'); open(p,'w',encoding='utf-8',newline='\n').write(json.dumps(d,indent=2)+'\n')"
           git config user.name 'iskcon-lawbook-updater'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- sources/build-state.json
@@ -157,8 +189,6 @@ jobs:
           Спец: specs/001-avtomatichno-obnovyavane/
           MSG
           git push
-        env:
-          GH_TOKEN: ${{ github.token }}
 
       - name: Open an issue when a step fails
         if: failure()
@@ -167,16 +197,27 @@ jobs:
           UPDATE_OUTCOME: ${{ steps.update.outcome }}
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
           COMMIT_OUTCOME: ${{ steps.commit.outcome }}
+          CHANGED: ${{ steps.update.outputs.changed }}
+          PAGES_OUTCOME: ${{ steps.pages.outcome }}
+          KEEPALIVE_OUTCOME: ${{ steps.keepalive.outcome }}
         run: |
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          if [ "$UPDATE_OUTCOME" = failure ]; then
+          if [ "$UPDATE_OUTCOME" = skipped ]; then
+            step='Подготовка (checkout, Python или пакетите)'; live='Нищо не е променено: проверката не е стартирала, сайтът е какъвто беше.'
+          elif [ "$UPDATE_OUTCOME" = failure ]; then
             step='Look for new resolutions and rebuild'; live='Нищо ново не е публикувано: проверката или сглобяването паднаха, сайтът е какъвто беше.'
           elif [ "$DEPLOY_OUTCOME" = failure ]; then
-            step='Deploy to Cloudflare Pages'; live='Сглобеното ново издание НЕ е качено в Cloudflare и НЕ е записано в repo-то; GitHub Pages и Cloudflare са както преди. Следващото пускане ще опита наново.'
+            step='Deploy to Cloudflare Pages'; live='Каквото е било сглобено, НЕ е качено в Cloudflare и НЕ е записано в repo-то; GitHub Pages и Cloudflare са както преди. Следващото пускане ще опита наново.'
+          elif [ "$COMMIT_OUTCOME" = failure ] && [ "$CHANGED" != yes ]; then
+            step='Commit the registry facts'; live='Сайтът е непроменен и нищо ново не е качено. Записът на данните за познат PDF (нов адрес или HTTP стойности със същите байтове) не стигна до repo-то; следващото пускане ще го запише наново.'
           elif [ "$COMMIT_OUTCOME" = failure ]; then
-            step='Commit the new edition'; live='Cloudflare Pages ВЕЧЕ показва новото издание, но commit-ът или Pages build-ът в repo-то паднаха; GitHub Pages може да е на старото. Следващото пускане ще го сглоби и качи наново.'
+            step='Commit the new edition'; live='Cloudflare Pages ВЕЧЕ показва новото издание, но commit-ът или push-ът в repo-то паднаха; GitHub Pages е на старото. Следващото пускане ще го сглоби и качи наново.'
+          elif [ "$PAGES_OUTCOME" = failure ]; then
+            step='GitHub Pages build request'; live='GitHub Pages build request failed; Cloudflare and the commit are already live; rerun with deploy or wait for next push. (Заявката за сглобяване на GitHub Pages падна; Cloudflare и commit-ът вече са на живо; пуснете наново с deploy или изчакайте следващия push.)'
+          elif [ "$KEEPALIVE_OUTCOME" = failure ]; then
+            step='Keepalive commit'; live='Сайтът не е променян. Записът за активност не стигна до repo-то; ако това се повтаря, GitHub ще изключи седмичната проверка след 60 дни без активност.'
           else
-            step='Keepalive commit или друга стъпка след публикуването'; live='Новото издание, ако е имало такова, е качено и записано; падна само спомагателната стъпка.'
+            step='непозната стъпка след проверката'; live='Състоянието на сайта не е определено от тази задача; вижте пускането.'
           fi
           body=$(printf 'Автоматичното обновяване на сборника спря.\n\nПадналата стъпка: %s\n\nКакво е на живо: %s\n\nПускане: %s\n\nПоследните редове на update.log:\n\n```\n%s\n```\n' "$step" "$live" "$run_url" "$(tail -n 40 update.log 2>/dev/null)")
           open=$(gh issue list --state open --label update-failed --json number --jq '.[0].number')
