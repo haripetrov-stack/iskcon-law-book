@@ -28,25 +28,36 @@ python tools/update.py                      # fetch the page, take in any new PD
 python tools/update.py --rebuild-only       # rebuild from the committed sources, no network
 python tools/update.py --index-file F.html  # read the page from a local file (tests)
 python tools/update.py --index-file F.html --pdf-dir DIR  # tests: new PDFs come from DIR by file name
-python -m unittest tools/test_update.py     # the address rules
+python -m unittest tools/test_update.py     # unit tests, no network
+python tools/e2e_readd_latest.py            # end to end: the latest release taken in again from a saved page and PDF
+python tools/update.py --record-index-links # after a human has looked at new page links: store them in sources/index-links.json
+python tools/update.py --record-head        # store the HTTP size/ETag/date of every registered PDF in the registry
 ```
 
 Exit codes: `0` something changed and every check passed, `10` nothing new (nothing is written), `1` a check failed or the run broke (the site files, the registry and the sources are left as they were; the failing check is printed).
 
-What it does with a new PDF: one request for the page and one per new PDF, with `iskcon-lawbook-updater (+https://lawbook.bhaktiyoga.info)` as the User-Agent and 10 seconds between requests (the Crawl-delay in the site's `robots.txt`). It records the file in `sources/releases.json`, keeps the PDF in `sources/pdf/`, converts it with `pdftotext -layout` into `sources/resolutions/resolutions-YYYY.md`, runs the chain, builds into `build/` (git-ignored), runs the checks, and only then copies `index.html`, `book.html` and `iskcon-law-draft.pdf` into the repo root.
+What it does with a new PDF: one request for the page and one per new PDF, with `iskcon-lawbook-updater (+https://lawbook.bhaktiyoga.info)` as the User-Agent and 10 seconds between requests (the Crawl-delay in the site's `robots.txt`). It records the file in `sources/releases.json`, keeps the PDF in `sources/pdf/`, converts it with `pdftotext -layout` into `sources/resolutions/resolutions-YYYY.pdftext`, runs the chain, builds into `build/` (git-ignored), runs the checks, and only then copies `index.html`, `book.html` and `iskcon-law-draft.pdf` into the repo root.
 
-Only `https://gbc.iskcon.org/...` addresses are ever requested, before and after redirects; any other link on the page (`file:`, another host, another scheme) is logged as refused and not followed. Local test input goes only through the command-line flags above, never through links.
+Only `https://gbc.iskcon.org/...` addresses are ever requested, before and after redirects. A PDF link to any other host or scheme (`file:`, a CDN, another domain) is not followed, and it fails the run (exit 1, an issue), because a release we cannot fetch is a missed release. Local test input goes only through the command-line flags above, never through links.
 
-The year comes from the PDF file name (`2021GBCRES`, `GBC-Res-26`, `GBCRES24-1`); a release counts as a midterm only when the name says `midterm`. A name without a year, a text without the year, a text without any `NNN.NN` entry, a second AGM for a year already registered, or a PDF with the same bytes as a registered one is not added silently: the run fails or registers it as excluded, and says why.
+New pages: `sources/index-links.json` holds the release-page links of the index (the yearly pages, `resolutions-20xx`, the translations, Gaudiya Math). A link that is neither in the registry nor there fails the run and the issue lists it; HTML pages are never taken in automatically. After looking at it, register the release by hand or run `--record-index-links`.
 
-Checks before anything is replaced: `tools/check.py` on the staged site; `pipeline/verify.py` (no double codes in headings, collapsible contents, search returns results, the 451.01 heading, back matter last, no duplicate ids); the entry count does not drop below `sources/build-state.json`; every entry from a new release has a `NNN.NN` code and a section and does not repeat the body of an earlier entry; the PDF builds.
+Published files: every run sends a HEAD (same User-Agent, 10 s apart) to each registered PDF. A different `Content-Length`, `ETag` or `Last-Modified` than the registry's `head` values, or a 404/410, fails the run and names the file; a network error only warns. A corrected PDF at the same address is not re-taken in automatically, because the entry ids are sequential and hand fixes depend on them.
+
+The year comes from the PDF file name (`2021GBCRES`, `GBC-Res-26`, `GBCRES24-1`); a release counts as a midterm when the name says `midterm` or a short heading line in the first 3000 characters does (entry metadata such as `[Meeting] Midterm` does not count). A second release for a year that already has one gets its own id (`2027-agm-2`) and text file. A name without a year, a text without the year, a text without any `NNN.NN` entry, or a PDF with the same bytes as a registered one is not added silently: the run fails or registers it as excluded, and says why.
+
+Checks before anything is replaced: `tools/check.py` on the staged site; `pipeline/verify.py` (no double codes in headings, collapsible contents, search returns results, the 451.01 heading, back matter last, no duplicate ids); the total entry count grows when a release is included (and does not drop otherwise); a new release yields at least 10 entries and at least 80% of the coded header lines (`NNN.NN: ...`) of its text (measured on 2021-2026: 16 to 47 entries, 1.06 to 4.0 entries per header line); every entry from a new release has a `NNN.NN` code and a section and does not repeat the body of an earlier entry; the PDF builds.
+
+Deploy and commit: the workflow deploys to Cloudflare first and commits after, so a failed deploy leaves the repo untouched and the next run tries again. If the last commit is 45 or more days old a run writes a dated `keepalive` field into `sources/build-state.json`, because GitHub switches scheduled workflows off in public repos after 60 days without activity (the REST `enable` endpoint is not documented to reset that timer).
 
 ### Layout
 
-- `sources/releases.json`: the registry, one row per release: `id`, `year`, `kind` (`agm` or `midterm`), `url`, `sha256` (of the PDF; `null` for the 2019 and 2020 pages, whose text was taken from the web page), `pdf_file`, `text_file`, `status` (`included` or `excluded`) and, for excluded rows, `reason`. The chain reads which text files to use only from here. The texts of 2019 to 2026 are the committed files and are never extracted again; only a new release is converted.
+- `sources/releases.json`: the registry, one row per release: `id`, `year`, `kind` (`agm` or `midterm`), `url`, `sha256` (of the PDF; `null` for the 2019 and 2020 pages, whose text was taken from the web page), `pdf_file`, `text_file`, `status` (`included` or `excluded`), `head` (the `Content-Length`, `ETag` and `Last-Modified` seen when the PDF was registered or last recorded) and, for excluded rows, `reason`. The chain reads which text files to use only from here. The texts of 2019 to 2026 are the committed files and are never extracted again; only a new release is converted.
 - `tools/cloudflare_site.py OUT_DIR`: assembles the Cloudflare copy (lawbook.bhaktiyoga.info). There the book is the front page (`index.html` and `book.html` are the book) and the landing page is `about.html`; the book's "About this draft" link points to it. The GitHub Pages copy keeps the original layout.
 - `sources/lawbook-2018/`: the 2018 Law Book Update (`.docx`), the base text.
-- `sources/build-state.json`: the entry count and year range of the last published build.
+- `sources/build-state.json`: the entry count, year range and build time (`generated_at`) of the last published build, and the `keepalive` date.
+- `sources/index-links.json`: the page links of the index that are known and not releases to take in.
+- `tests/fixtures/`: a saved copy of the GBC page (12 Dec 2026) for the tests.
 - `pipeline/`: the chain, ported from the generator that made the draft. Each script writes into `build/`.
   `extract.py` (parses the texts listed in the registry; uses `resolution_parser.py`) → `classify.py` → `link_amendments.py` → `parse_2018_book_v5.py` (`book_2018.json`, used by the crosswalk) → `crosswalk.py` → `parse_2018_book_v6.py` (`book_2018_v6.json`) → `build_html.py` (the original `build/iskcon-law-original.html`) → `build_print.py` (print HTML and `build/iskcon-law-draft.pdf` with WeasyPrint) → `verify.py`. `title_clean.py` holds the title rules both builders use.
   The parser logic is as it was; only the paths, the file list (now the registry) and the dynamic years and dates changed.

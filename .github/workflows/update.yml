@@ -1,5 +1,5 @@
-# Weekly check for new GBC resolutions. Rebuilds the draft, checks it, commits it and
-# deploys it to Cloudflare Pages (lawbook.bhaktiyoga.info). GitHub Pages serves the same commit.
+# Weekly check for new GBC resolutions. Rebuilds the draft, checks it, deploys it to Cloudflare Pages
+# (lawbook.bhaktiyoga.info) and only then commits it; GitHub Pages serves the same commit.
 # specs/001-avtomatichno-obnovyavane/
 name: update
 
@@ -14,19 +14,17 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  issues: write
-  pages: write
-
-concurrency:
-  group: lawbook-update
-  cancel-in-progress: false
-
 jobs:
-  update:
+  check:
+    # A pull request: rebuild from the committed sources and prove the result is the committed site. No publishing.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: lawbook-check-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
@@ -43,15 +41,49 @@ jobs:
       - name: Python packages
         run: pip install -r requirements.txt
 
-      - name: Pull request check (rebuild from the committed sources, no network, no publishing)
-        if: github.event_name == 'pull_request'
+      - name: Unit tests
+        run: python -m unittest tools/test_update.py
+
+      # --skip-pdf keeps the PDF facts in index.html as committed (the committed PDF came from another WeasyPrint);
+      # the PDF build itself is proven by the end-to-end step below.
+      - name: Rebuild from the committed sources at the recorded time; the site files must not change
         run: |
-          python -m unittest tools/test_update.py
-          python tools/update.py --rebuild-only
+          export LAWBOOK_GENERATED_AT="$(python -c "import json; print(json.load(open('sources/build-state.json'))['generated_at'])")"
+          python tools/update.py --rebuild-only --skip-pdf
+          git diff --exit-code -- book.html index.html
           python tools/cloudflare_site.py "$RUNNER_TEMP/_site"
 
+      - name: End to end, the latest release taken in again as if it had just appeared
+        run: python tools/e2e_readd_latest.py
+
+  update:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write   # the commit and the keepalive commit
+      pages: write      # the Pages build request
+      issues: write     # the failure issue
+    concurrency:
+      group: lawbook-update
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q poppler-utils libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu
+
+      - name: Python packages
+        run: pip install -r requirements.txt
+
       - name: Look for new resolutions and rebuild
-        if: github.event_name != 'pull_request'
         id: update
         run: |
           set +e
@@ -62,36 +94,91 @@ jobs:
           if [ "$code" = 0 ]; then echo "changed=yes" >> "$GITHUB_OUTPUT"; fi
           if [ "$code" != 0 ] && [ "$code" != 10 ]; then exit 1; fi
 
-      - name: Commit the new edition
-        if: steps.update.outputs.changed == 'yes'
-        run: |
-          git config user.name 'iskcon-lawbook-updater'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- sources index.html book.html iskcon-law-draft.pdf
-          if git diff --cached --quiet; then echo 'nothing staged'; exit 0; fi
-          git commit -q -m "chore(update): нови резолюции на GBC, сглобено от GitHub Actions" -m "Спец: specs/001-avtomatichno-obnovyavane/"
-          git push
-          # A push made with GITHUB_TOKEN may not start a Pages build by itself.
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" >/dev/null || echo 'Pages build request failed'
-        env:
-          GH_TOKEN: ${{ github.token }}
-
+      # Deploy first: if it fails nothing is committed, the next run finds the same new release and tries again.
       - name: Deploy to Cloudflare Pages
+        id: deploy
         if: steps.update.outputs.changed == 'yes' || inputs.deploy == true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           python tools/cloudflare_site.py _site
-          npx --yes wrangler@4 pages deploy _site --project-name iskcon-lawbook --branch main --commit-dirty=true
+          npx --yes wrangler@4.173.1 pages deploy _site --project-name iskcon-lawbook --branch main --commit-dirty=true
 
-      - name: Open an issue when a check fails
-        if: failure() && github.event_name != 'pull_request'
+      - name: Commit the new edition
+        id: commit
+        if: steps.update.outputs.changed == 'yes'
+        run: |
+          git config user.name 'iskcon-lawbook-updater'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- sources index.html book.html iskcon-law-draft.pdf
+          if git diff --cached --quiet; then echo 'nothing staged'; exit 0; fi
+          git commit -q -F - <<'MSG'
+          chore(update): нови резолюции на GBC, сглобено от GitHub Actions
+
+          Защо: на страницата на GBC се е появило ново издание на резолюциите.
+          Обхват: sources, index.html, book.html, iskcon-law-draft.pdf; Cloudflare Pages е вече обновен.
+          Компромиси: няма, сглобяването е автоматично и минава проверките на tools/update.py.
+          Обхват на щетата: само тези файлове; връщането е revert на този commit и ръчно пускане с deploy.
+          Проверка: tools/check.py, pipeline/verify.py и проверките на новото издание в update.log.
+
+          Спец: specs/001-avtomatichno-obnovyavane/
+          MSG
+          git push
+          # A push made with GITHUB_TOKEN may not start a Pages build by itself; a failure here fails the run,
+          # except 409, which means a build for this push is already running.
+          if ! out=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" 2>&1); then
+            echo "$out"; echo "$out" | grep -q 'HTTP 409' || exit 1
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
+
+      # GitHub switches scheduled workflows off in a public repo after 60 days without repository activity, and the
+      # GBC publishes about once a year. The enable endpoint is not documented to reset that timer, so make real
+      # activity: a dated commit when the last commit is older than 45 days.
+      - name: Keepalive commit
+        if: always() && steps.update.outputs.changed != 'yes'   # never on top of a half-published new edition
+        run: |
+          age=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          if [ "$age" -lt 45 ]; then echo "last commit is $age days old, nothing to do"; exit 0; fi
+          python -c "import json,datetime; p='sources/build-state.json'; d=json.load(open(p,encoding='utf-8')); d['keepalive']=datetime.date.today().isoformat(); open(p,'w',encoding='utf-8',newline='\n').write(json.dumps(d,indent=2)+'\n')"
+          git config user.name 'iskcon-lawbook-updater'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- sources/build-state.json
+          git commit -q -F - <<'MSG'
+          chore(keepalive): запис за активност, за да не спре седмичната проверка
+
+          Защо: GitHub изключва планираните проверки в публично repo след 60 дни без активност, а GBC издава около веднъж годишно.
+          Обхват: само полето keepalive в sources/build-state.json.
+          Компромиси: един commit на около 45 дни, когато няма новости.
+          Обхват на щетата: никаква, файлът не влиза в сайта.
+          Проверка: стъпката се пуска само когато последният commit е на 45 или повече дни.
+
+          Спец: specs/001-avtomatichno-obnovyavane/
+          MSG
+          git push
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Open an issue when a step fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_OUTCOME: ${{ steps.update.outcome }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          COMMIT_OUTCOME: ${{ steps.commit.outcome }}
         run: |
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          body=$(printf 'Автоматичното обновяване на сборника спря и нищо не е публикувано.\n\nПускане: %s\n\nПоследните редове:\n\n```\n%s\n```\n' "$run_url" "$(tail -n 40 update.log 2>/dev/null)")
+          if [ "$UPDATE_OUTCOME" = failure ]; then
+            step='Look for new resolutions and rebuild'; live='Нищо ново не е публикувано: проверката или сглобяването паднаха, сайтът е какъвто беше.'
+          elif [ "$DEPLOY_OUTCOME" = failure ]; then
+            step='Deploy to Cloudflare Pages'; live='Сглобеното ново издание НЕ е качено в Cloudflare и НЕ е записано в repo-то; GitHub Pages и Cloudflare са както преди. Следващото пускане ще опита наново.'
+          elif [ "$COMMIT_OUTCOME" = failure ]; then
+            step='Commit the new edition'; live='Cloudflare Pages ВЕЧЕ показва новото издание, но commit-ът или Pages build-ът в repo-то паднаха; GitHub Pages може да е на старото. Следващото пускане ще го сглоби и качи наново.'
+          else
+            step='Keepalive commit или друга стъпка след публикуването'; live='Новото издание, ако е имало такова, е качено и записано; падна само спомагателната стъпка.'
+          fi
+          body=$(printf 'Автоматичното обновяване на сборника спря.\n\nПадналата стъпка: %s\n\nКакво е на живо: %s\n\nПускане: %s\n\nПоследните редове на update.log:\n\n```\n%s\n```\n' "$step" "$live" "$run_url" "$(tail -n 40 update.log 2>/dev/null)")
           open=$(gh issue list --state open --label update-failed --json number --jq '.[0].number')
           if [ -n "$open" ]; then gh issue comment "$open" --body "$body"; else
             gh label create update-failed --color B60205 --force >/dev/null
