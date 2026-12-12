@@ -34,7 +34,8 @@ INDEX_URL = 'https://gbc.iskcon.org/gbc-resolutions/'
 USER_AGENT = 'iskcon-lawbook-updater (+https://lawbook.bhaktiyoga.info)'
 CRAWL_DELAY = 10  # seconds between requests to gbc.iskcon.org, from its robots.txt
 MAX_PDF_BYTES = 60_000_000
-CODE_RE = re.compile(r'^\d{3}\.\d{2}$')
+# The forms in the 2019-2026 data: 221 entries NNN.NN, 40 NNN.N (2019), 8 bare NNN (e.g. 901 budget).
+CODE_RE = re.compile(r'^\d{3}(\.\d{1,2})?$')
 
 # Order matters: each step reads what the one before it wrote into build/.
 CHAIN = ['extract', 'classify', 'link_amendments', 'parse_2018_book_v5', 'crosswalk', 'parse_2018_book_v6', 'build_html']
@@ -289,7 +290,7 @@ def run_checks(arts, new_files, skip_pdf):
 
     fresh = [a for a in arts if a['source_file'] in new_files]
     bad = [a['id'] for a in fresh if not (CODE_RE.match(a.get('subcode') or '') and a.get('section_num') and a.get('section_title'))]
-    report('every new entry has a NNN.NN code and a section', not bad,
+    report('every new entry has a code (NNN, NNN.N or NNN.NN) and a section', not bad,
            f'{len(fresh)} entries checked' + (f', without code or section: {bad[:10]}' if bad else ''))
 
     bodies = {}
