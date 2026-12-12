@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -97,19 +98,41 @@ def year_and_kind(name, url):
     return year, kind
 
 
+ALLOWED_HOST = 'gbc.iskcon.org'
+
+
+def allowed(url):
+    """Only https://gbc.iskcon.org/... may be requested: the index page is outside input, its links are not trusted."""
+    parts = urllib.parse.urlparse(url)
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return parts.scheme == 'https' and parts.hostname == ALLOWED_HOST and port in (None, 443) and not parts.username
+
+
+class SameHostRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not allowed(urllib.parse.urljoin(req.full_url, newurl)):
+            raise urllib.error.URLError(f'redirect to {newurl[:100]!r} refused: not https://{ALLOWED_HOST}')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def fetch(url, last_request):
-    """One GET with the project's User-Agent. Waits out the crawl delay between requests to the same site."""
-    remote = urllib.parse.urlparse(url).scheme in ('http', 'https')
-    if remote and last_request[0] is not None:
+    """One GET with the project's User-Agent, only to gbc.iskcon.org. Waits out the crawl delay between requests."""
+    if not allowed(url):
+        raise Failure(f'download: {url[:100]!r} is not an https://{ALLOWED_HOST} address; refused')
+    if last_request[0] is not None:
         wait = CRAWL_DELAY - (time.monotonic() - last_request[0])
         if wait > 0:
             log(f'  crawl delay: waiting {wait:.0f} s')
             time.sleep(wait)
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.build_opener(SameHostRedirects).open(req, timeout=60) as resp:
+        if not allowed(resp.geturl()):
+            raise Failure(f'download: ended up at {resp.geturl()[:100]!r}; refused')
         data = resp.read(MAX_PDF_BYTES + 1)
-    if remote:
-        last_request[0] = time.monotonic()
+    last_request[0] = time.monotonic()
     return data
 
 
@@ -176,12 +199,20 @@ def discover(args, rows, created):
     if not links:
         raise Failure('index page: no PDF links found; the page layout may have changed')
     known = known_names(rows)
-    new = [u for u in links if pdf_name(u) not in known]
+    new = []
+    for url in links:
+        if pdf_name(url) in known:
+            continue
+        if allowed(url):
+            new.append(url)
+        else:
+            log(f'refused: {url[:100]!r} is not an https://{ALLOWED_HOST} address')
     log(f'index page: {len(links)} PDF links, {len(new)} not in the registry')
     added = []
     for url in new:
         log(f'new release: {url}')
-        data = fetch(url, last_request)
+        data = (Path(args.pdf_dir) / Path(urllib.parse.urlparse(url).path).name).read_bytes() if args.pdf_dir \
+            else fetch(url, last_request)
         added.append(take_in(url, rows, data, created))
     return added
 
@@ -285,6 +316,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--rebuild-only', action='store_true', help='rebuild from the committed sources, no network')
     ap.add_argument('--index-file', help='read the resolutions page from this local file instead of the web')
+    ap.add_argument('--pdf-dir', help='take new PDFs from this folder (by file name) instead of the web (tests)')
     ap.add_argument('--skip-pdf', action='store_true', help='do not rebuild the PDF (only with --rebuild-only; for machines without WeasyPrint)')
     args = ap.parse_args()
     if args.skip_pdf and not args.rebuild_only:

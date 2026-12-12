@@ -27,11 +27,15 @@ An unapproved working draft, generated automatically (the date is on the landing
 python tools/update.py                      # fetch the page, take in any new PDF, rebuild, check, replace the site files
 python tools/update.py --rebuild-only       # rebuild from the committed sources, no network
 python tools/update.py --index-file F.html  # read the page from a local file (tests)
+python tools/update.py --index-file F.html --pdf-dir DIR  # tests: new PDFs come from DIR by file name
+python -m unittest tools/test_update.py     # the address rules
 ```
 
 Exit codes: `0` something changed and every check passed, `10` nothing new (nothing is written), `1` a check failed or the run broke (the site files, the registry and the sources are left as they were; the failing check is printed).
 
 What it does with a new PDF: one request for the page and one per new PDF, with `iskcon-lawbook-updater (+https://lawbook.bhaktiyoga.info)` as the User-Agent and 10 seconds between requests (the Crawl-delay in the site's `robots.txt`). It records the file in `sources/releases.json`, keeps the PDF in `sources/pdf/`, converts it with `pdftotext -layout` into `sources/resolutions/resolutions-YYYY.md`, runs the chain, builds into `build/` (git-ignored), runs the checks, and only then copies `index.html`, `book.html` and `iskcon-law-draft.pdf` into the repo root.
+
+Only `https://gbc.iskcon.org/...` addresses are ever requested, before and after redirects; any other link on the page (`file:`, another host, another scheme) is logged as refused and not followed. Local test input goes only through the command-line flags above, never through links.
 
 The year comes from the PDF file name (`2021GBCRES`, `GBC-Res-26`, `GBCRES24-1`); a release counts as a midterm only when the name says `midterm`. A name without a year, a text without the year, a text without any `NNN.NN` entry, a second AGM for a year already registered, or a PDF with the same bytes as a registered one is not added silently: the run fails or registers it as excluded, and says why.
 
