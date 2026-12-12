@@ -1,13 +1,16 @@
-"""Static checks for the site. Usage: python tools/check.py [path-to-original-book.html]"""
+"""Static checks for the site.
+Usage: python tools/check.py [path-to-original-book.html] [--root SITE_DIR]
+The original defaults to build/iskcon-law-original.html. --root checks a staged copy of the site instead of the repo root."""
+import argparse
 import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-ORIGINAL = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-    'D:/AI_OS/Repos/personal/elm-ai-presentation/law-book-output/archive/00 iskcon-law-v6-2018-2026.html')
+REPO = Path(__file__).resolve().parent.parent
+ROOT = REPO
+ORIGINAL = REPO / 'build' / 'iskcon-law-original.html'
 PAGES = ['index.html', 'book.html']
-SIZED = ['index.html', 'book.html', 'iskcon-law-draft-2018-2026.pdf', 'tools/check.py']
+SIZED = ['index.html', 'book.html', 'iskcon-law-draft.pdf']
 
 EXTERNAL_REF = re.compile(
     r'\bsrc\s*=\s*["\']?https?://'
@@ -73,6 +76,12 @@ def check_sizes():
 
 
 def main():
+    global ROOT, ORIGINAL
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('original', nargs='?', type=Path, default=ORIGINAL)
+    ap.add_argument('--root', type=Path, default=ROOT)
+    args = ap.parse_args()
+    ROOT, ORIGINAL = args.root, args.original
     checks = [
         ('chapter templates identical to the original #content', check_content_identical),
         ('live elements at load within budget', check_live_elements),

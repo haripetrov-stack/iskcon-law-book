@@ -1,13 +1,14 @@
 """Builds book.html from the generated original.
-Usage: python tools/build_book.py [path-to-original] [--standalone OUT.html]
+Usage: python tools/build_book.py [path-to-original] [--out OUT.html] [--standalone OUT.html]
+The original defaults to build/iskcon-law-original.html, made by the pipeline (tools/update.py --rebuild-only).
+--out writes the site page somewhere other than book.html (update.py stages the site this way).
 --standalone writes one sendable file without the site top bar (no links to index.html or the PDF)."""
+import argparse
 import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ORIGINAL = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith('--') else Path(
-    'D:/AI_OS/Repos/personal/elm-ai-presentation/law-book-output/archive/00 iskcon-law-v6-2018-2026.html')
+DEFAULT_ORIGINAL = ROOT / 'build' / 'iskcon-law-original.html'
 
 FAVICON = ('<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 16 16\'%3E'
            '%3Crect width=\'16\' height=\'16\' rx=\'3\' fill=\'%231E2761\'/%3E'
@@ -55,7 +56,7 @@ mark.hit.current { background: #F5A623; box-shadow: 0 0 0 2px #C38A24; }
 TOPBAR = """<div class="topbar no-print">
   <span class="topbar-title">ISKCON Law, working draft</span>
   <a href="index.html">About this draft</a>
-  <a href="iskcon-law-draft-2018-2026.pdf">PDF</a>
+  <a href="iskcon-law-draft.pdf">PDF</a>
 </div>"""
 
 RUNTIME_SCRIPT = """<script>
@@ -315,11 +316,15 @@ def build(data, standalone=False):
 
 
 def main():
-    standalone = '--standalone' in sys.argv
-    target = Path(sys.argv[sys.argv.index('--standalone') + 1]) if standalone else ROOT / 'book.html'
-    out, count = build(ORIGINAL.read_text(encoding='utf-8', newline=''), standalone)
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('original', nargs='?', type=Path, default=DEFAULT_ORIGINAL)
+    ap.add_argument('--out', type=Path, default=ROOT / 'book.html')
+    ap.add_argument('--standalone', type=Path, metavar='OUT.html')
+    args = ap.parse_args()
+    target = args.standalone or args.out
+    out, count = build(args.original.read_bytes().decode('utf-8'), bool(args.standalone))
     target.write_text(out, encoding='utf-8', newline='')
-    print(f'{target.name}: {len(out.encode("utf-8")):,} bytes, {count} lazy chapters, from {ORIGINAL}')
+    print(f'{target.name}: {len(out.encode("utf-8")):,} bytes, {count} lazy chapters, from {args.original}')
 
 
 if __name__ == '__main__':

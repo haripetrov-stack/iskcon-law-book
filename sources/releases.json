@@ -1,0 +1,103 @@
+[
+  {
+    "id": "2019-agm",
+    "year": 2019,
+    "kind": "agm",
+    "url": "https://gbc.iskcon.org/2019-agm/",
+    "sha256": null,
+    "pdf_file": null,
+    "text_file": "sources/resolutions/resolutions-2019.md",
+    "status": "included"
+  },
+  {
+    "id": "2019-midterm",
+    "year": 2019,
+    "kind": "midterm",
+    "url": "https://gbc.iskcon.org/2019-midterm-general-meeting/",
+    "sha256": null,
+    "pdf_file": null,
+    "text_file": "sources/resolutions/resolutions-2019-midterm.md",
+    "status": "included"
+  },
+  {
+    "id": "2020-agm",
+    "year": 2020,
+    "kind": "agm",
+    "url": "https://gbc.iskcon.org/2020-agm/",
+    "sha256": null,
+    "pdf_file": null,
+    "text_file": "sources/resolutions/resolutions-2020.md",
+    "status": "included"
+  },
+  {
+    "id": "2021-agm",
+    "year": 2021,
+    "kind": "agm",
+    "url": "https://gbc.iskcon.org/wp-content/uploads/2022/08/2021GBCRES.pdf",
+    "sha256": "9243cb7d6b23a32599d3bb1c40266715580ac194555325a054109d478856be2d",
+    "pdf_file": "sources/pdf/2021GBCRES.pdf",
+    "text_file": "sources/resolutions/resolutions-2021.pdftext",
+    "status": "included"
+  },
+  {
+    "id": "2022-agm",
+    "year": 2022,
+    "kind": "agm",
+    "url": "https://gbc.iskcon.org/wp-content/uploads/2023/03/GBCResolutions2022.pdf",
+    "sha256": "ece1ce4ceb580363519d81ceb027518b69222cada043a5dc834f9e0448b4cff8",
+    "pdf_file": "sources/pdf/GBCResolutions2022.pdf",
+    "text_file": "sources/resolutions/resolutions-2022.pdftext",
+    "status": "included"
+  },
+  {
+    "id": "2023-midterm",
+    "year": 2023,
+    "kind": "midterm",
+    "url": "https://gbc.iskcon.org/wp-content/uploads/2023/06/GBCRES-23-1.pdf",
+    "sha256": "6b651d3c4741ff351e1398f6f5d74d6000a5d2cfc24619b062de16af5e100227",
+    "pdf_file": "sources/pdf/GBCRES-23-1.pdf",
+    "text_file": "sources/resolutions/resolutions-2023-midterm.pdftext",
+    "status": "excluded",
+    "reason": "all 3 entries (Amendment to Deputies Duties, Informed Decision-making by GBC Members is a Solemn Duty, Formation and Recognition of the North American Governing Body) are earlier partial-PDF (GBCRES-23-1.pdf) duplicates of resolutions that appear fully coded in resolutions-2023.md (501.01, ~204.xx, 604.01 respectively) from the full-year PDF (2023-GBCRES.pdf); confirmed by direct text comparison, not merely same title."
+  },
+  {
+    "id": "2023-agm",
+    "year": 2023,
+    "kind": "agm",
+    "url": "https://gbc.iskcon.org/wp-content/uploads/2024/02/2023-GBCRES.pdf",
+    "sha256": "9b9c9629fe09ce6cbd1dc30eeb60b08735c0e08c2af920c04bb0e1a683b03323",
+    "pdf_file": "sources/pdf/2023-GBCRES.pdf",
+    "text_file": "sources/resolutions/resolutions-2023.pdftext",
+    "status": "included"
+  },
+  {
+    "id": "2024-agm",
+    "year": 2024,
+    "kind": "agm",
+    "url": "https://gbc.iskcon.org/wp-content/uploads/2025/08/GBCRES24-1.pdf",
+    "sha256": "00bc51bbc80633a0408f449cafc68c7e4bba77f3b634a83735ff3d785d487887",
+    "pdf_file": "sources/pdf/GBCRES24-1.pdf",
+    "text_file": "sources/resolutions/resolutions-2024.pdftext",
+    "status": "included"
+  },
+  {
+    "id": "2025-agm",
+    "year": 2025,
+    "kind": "agm",
+    "url": "https://gbc.iskcon.org/wp-content/uploads/2025/06/GBCRES2025.pdf",
+    "sha256": "57490c8c74c404f214230e43b03b7a3257b45f4c249c2f45e84fed50f1b75624",
+    "pdf_file": "sources/pdf/GBCRES2025.pdf",
+    "text_file": "sources/resolutions/resolutions-2025.pdftext",
+    "status": "included"
+  },
+  {
+    "id": "2026-agm",
+    "year": 2026,
+    "kind": "agm",
+    "url": "https://gbc.iskcon.org/wp-content/uploads/2026/05/GBC-Res-26.pdf",
+    "sha256": "3b7ebb79089bf67788f2940feecef4500339e7fb1f26f4c5b987f66ca95fb41e",
+    "pdf_file": "sources/pdf/GBC-Res-26.pdf",
+    "text_file": "sources/resolutions/resolutions-2026.pdftext",
+    "status": "included"
+  }
+]
