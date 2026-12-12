@@ -44,6 +44,7 @@ Checks before anything is replaced: `tools/check.py` on the staged site; `pipeli
 ### Layout
 
 - `sources/releases.json`: the registry, one row per release: `id`, `year`, `kind` (`agm` or `midterm`), `url`, `sha256` (of the PDF; `null` for the 2019 and 2020 pages, whose text was taken from the web page), `pdf_file`, `text_file`, `status` (`included` or `excluded`) and, for excluded rows, `reason`. The chain reads which text files to use only from here. The texts of 2019 to 2026 are the committed files and are never extracted again; only a new release is converted.
+- `tools/cloudflare_site.py OUT_DIR`: assembles the Cloudflare copy (lawbook.bhaktiyoga.info). There the book is the front page (`index.html` and `book.html` are the book) and the landing page is `about.html`; the book's "About this draft" link points to it. The GitHub Pages copy keeps the original layout.
 - `sources/lawbook-2018/`: the 2018 Law Book Update (`.docx`), the base text.
 - `sources/build-state.json`: the entry count and year range of the last published build.
 - `pipeline/`: the chain, ported from the generator that made the draft. Each script writes into `build/`.

@@ -48,6 +48,7 @@ jobs:
         run: |
           python -m unittest tools/test_update.py
           python tools/update.py --rebuild-only
+          python tools/cloudflare_site.py "$RUNNER_TEMP/_site"
 
       - name: Look for new resolutions and rebuild
         if: github.event_name != 'pull_request'
@@ -81,8 +82,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          mkdir _site
-          cp index.html book.html iskcon-law-draft.pdf iskcon-law-draft-2018-2026.pdf _site/
+          python tools/cloudflare_site.py _site
           npx --yes wrangler@4 pages deploy _site --project-name iskcon-lawbook --branch main --commit-dirty=true
 
       - name: Open an issue when a check fails
